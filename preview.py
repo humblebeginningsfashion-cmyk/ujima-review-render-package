@@ -45,6 +45,7 @@ class Preview(BaseHTTPRequestHandler):
         return False
 
     def do_GET(self):
+        self.path = self.path.partition("?")[0]
         if self.path == '/health':
             return self.reply(200)
         if self.path=='/calendar/feed':
