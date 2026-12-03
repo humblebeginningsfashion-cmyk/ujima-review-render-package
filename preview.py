@@ -13,6 +13,18 @@ CONTENT = subprocess.check_output([
 ])
 INTENTS = 'therapy assessment family resources coverage booking crisis planned partner start unknown'.split()
 
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+import secrets, sqlite3, hashlib
+TZ=ZoneInfo('America/New_York')
+def slots():
+    now=datetime.now(TZ)
+    return [d.strftime('%Y-%m-%dT%H:%M') for i in range(1,15) for hour in (10,14,16) for d in [(now+timedelta(days=i)).replace(hour=hour,minute=0)] if d.weekday()<5]
+def booking_db():
+    c=sqlite3.connect('/tmp/ujima-fictional-reservations.sqlite',timeout=5)
+    c.execute('create table if not exists slots(slot text primary key, ref text unique)')
+    return c
+
 class Preview(BaseHTTPRequestHandler):
     def reply(self, status, body=b'', mime='text/plain', headers=None):
         self.send_response(status)
@@ -35,16 +47,24 @@ class Preview(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == '/health':
             return self.reply(200)
-        if self.path not in ['/', '/guide/status']:
+        if self.path=='/calendar/feed':
+            if not hmac.compare_digest(hashlib.sha256(self.headers.get('X-Sync-Key','').encode()).hexdigest(),'6245dcd7072b163595e8f44b1c9586db5016f3527a8be1d3da2567a4054a2b25'):
+                return self.reply(403)
+            with booking_db() as c: items=c.execute('select ref,slot from slots order by slot').fetchall()
+            return self.reply(200,json.dumps(items).encode(),'application/json')
+        if self.path not in ['/', '/guide/status','/calendar/slots']:
             return self.reply(404)
         if not self.authorized():
             return
+        if self.path=='/calendar/slots':
+            with booking_db() as c: used={r[0] for r in c.execute('select slot from slots')}
+            return self.reply(200,json.dumps([v for v in slots() if v not in used]).encode(),'application/json')
         if self.path == '/guide/status':
             return self.reply(200,json.dumps({'enabled':bool(os.getenv('OPENAI_API_KEY'))}).encode(),'application/json')
         self.reply(200,CONTENT,'text/html; charset=utf-8')
 
     def do_POST(self):
-        if self.path != '/guide':
+        if self.path not in ['/guide','/calendar/book']:
             return self.reply(404)
         if not self.authorized():
             return
@@ -57,7 +77,16 @@ class Preview(BaseHTTPRequestHandler):
             size=int(self.headers.get('Content-Length','0'))
             if not 0<size<=3000:
                 return self.reply(413)
-            question=json.loads(self.rfile.read(size))['q']
+            input_data=json.loads(self.rfile.read(size))
+            if self.path=='/calendar/book':
+                slot=input_data.get('slot')
+                if slot not in slots() or set(input_data)!={'slot'}:return self.reply(400)
+                ref='DEMO-'+secrets.token_hex(4).upper()
+                try:
+                    with booking_db() as c:c.execute('insert into slots values(?,?)',(slot,ref))
+                except sqlite3.IntegrityError:return self.reply(409)
+                return self.reply(201,json.dumps({'ref':ref,'slot':slot}).encode(),'application/json')
+            question=input_data['q']
             if not isinstance(question,str) or not 1<=len(question.strip())<=500:
                 return self.reply(400)
         except (ValueError,KeyError,TypeError):
