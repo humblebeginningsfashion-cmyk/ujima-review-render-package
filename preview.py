@@ -30,13 +30,14 @@ lab_folder=tempfile.TemporaryDirectory()
 lab_bytes=subprocess.check_output(['openssl','enc','-d','-aes-256-cbc','-pbkdf2','-iter','200000','-in','lab.enc','-pass','env:PREVIEW_PASSWORD'])
 with zipfile.ZipFile(io.BytesIO(lab_bytes)) as bundle:bundle.extractall(lab_folder.name)
 sys.path.insert(0,lab_folder.name)
+from workspace_nav import workspace_nav
 from reviewer import Review
 class Preview(Review):
     def reply(self, status, body=b'', mime='text/plain', headers=None):
-        if self.path.partition("?")[0]=="/demo" and mime.startswith("text/html") and status==200:
+        if self.path.partition("?")[0]=="/" and mime.startswith("text/html") and status==200:
             base="https://ujima-sc-founder-preview.onrender.com"
-            card=(f'<meta property="og:type" content="website"><meta property="og:title" content="Inside the Ujima team"><meta property="og:description" content="Explore the South Carolina workspace demo."><meta property="og:url" content="{base}/demo"><meta property="og:image" content="{base}/ujima-demo-cover.jpg"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="Ujima Healthcare team workspace demo"><meta name="twitter:card" content="summary_large_image">')
-            body=body.replace(b'<title>',card.encode()+b'<title>',1)
+            card=(f'<meta property="og:type" content="website"><meta property="og:title" content="Ujima Healthcare · South Carolina"><meta property="og:description" content="Explore family care, the worker workspace, and the admin demo."><meta property="og:url" content="{base}/"><meta property="og:image" content="{base}/ujima-demo-cover.jpg"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="Ujima Healthcare team workspace demo"><meta name="twitter:card" content="summary_large_image">')
+            body=body.replace(b'<title>',card.encode()+b'<title>',1).replace(b'<body>',b'<body>'+workspace_nav('Family').encode(),1)
         self.send_response(status)
         self.send_header('Content-Type', mime)
         self.send_header('Cache-Control', 'private, no-store')
@@ -47,18 +48,12 @@ class Preview(Review):
         self.end_headers()
         self.wfile.write(body)
 
-    def authorized(self):
-        expected = 'Basic '+base64.b64encode(('ujima:'+os.environ['PREVIEW_PASSWORD']).encode()).decode()
-        if hmac.compare_digest(self.headers.get('Authorization',''),expected):
-            return True
-        self.reply(401, headers={'WWW-Authenticate':'Basic realm="Ujima founder preview"'})
-        return False
-
     def do_GET(self):
         if self.path.partition("?")[0]=="/ujima-demo-cover.jpg":
             from pathlib import Path
             return self.reply(200,Path("ujima-demo-cover.jpg").read_bytes(),"image/jpeg")
-        if self.path.partition("?")[0]=="/demo" or self.path.startswith("/demo/"):return self.review("GET")
+        if self.path.partition("?")[0]=="/demo":return self.reply(302,headers={"Location":"/"})
+        if self.path.startswith("/demo/"):return self.review("GET")
         self.path = self.path.partition("?")[0]
         if self.path == '/health':
             return self.reply(200)
@@ -69,8 +64,6 @@ class Preview(Review):
             return self.reply(200,json.dumps(items).encode(),'application/json')
         if self.path not in ['/', '/guide/status','/calendar/slots']:
             return self.reply(404)
-        if not self.authorized():
-            return
         if self.path=='/calendar/slots':
             with booking_db() as c: used={r[0] for r in c.execute('select slot from slots')}
             return self.reply(200,json.dumps([v for v in slots() if v not in used]).encode(),'application/json')
@@ -82,8 +75,6 @@ class Preview(Review):
         if self.path.partition("?")[0]=="/demo" or self.path.startswith("/demo/"):return self.review("POST")
         if self.path not in ['/guide','/calendar/book']:
             return self.reply(404)
-        if not self.authorized():
-            return
         if self.headers.get_content_type() != 'application/json':
             return self.reply(415)
         origin=self.headers.get('Origin')
