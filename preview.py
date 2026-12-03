@@ -33,6 +33,10 @@ sys.path.insert(0,lab_folder.name)
 from reviewer import Review
 class Preview(Review):
     def reply(self, status, body=b'', mime='text/plain', headers=None):
+        if self.path.partition("?")[0]=="/demo" and mime.startswith("text/html") and status==200:
+            base="https://ujima-sc-founder-preview.onrender.com"
+            card=(f'<meta property="og:type" content="website"><meta property="og:title" content="Inside the Ujima team"><meta property="og:description" content="Explore the South Carolina workspace demo."><meta property="og:url" content="{base}/demo"><meta property="og:image" content="{base}/ujima-demo-cover.jpg"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="Ujima Healthcare team workspace demo"><meta name="twitter:card" content="summary_large_image">')
+            body=body.replace(b'<title>',card.encode()+b'<title>',1)
         self.send_response(status)
         self.send_header('Content-Type', mime)
         self.send_header('Cache-Control', 'private, no-store')
@@ -51,6 +55,9 @@ class Preview(Review):
         return False
 
     def do_GET(self):
+        if self.path.partition("?")[0]=="/ujima-demo-cover.jpg":
+            from pathlib import Path
+            return self.reply(200,Path("ujima-demo-cover.jpg").read_bytes(),"image/jpeg")
         if self.path.partition("?")[0]=="/demo" or self.path.startswith("/demo/"):return self.review("GET")
         self.path = self.path.partition("?")[0]
         if self.path == '/health':
