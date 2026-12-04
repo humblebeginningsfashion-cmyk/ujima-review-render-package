@@ -36,6 +36,11 @@ class Preview(Review):
             base="https://ujima-sc-founder-preview.onrender.com"
             card=(f'<meta property="og:type" content="website"><meta property="og:title" content="Ujima Healthcare · South Carolina"><meta property="og:description" content="Explore family care, the worker workspace, and the admin demo."><meta property="og:url" content="{base}/"><meta property="og:image" content="{base}/ujima-demo-cover.jpg"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="Ujima Healthcare team workspace demo"><meta name="twitter:card" content="summary_large_image">')
             body=body.replace(b'<title>',card.encode()+b'<title>',1).replace(b'<body>',b'<body>'+workspace_nav('Family').encode(),1)
+        if mime.startswith('text/html') and status == 200 and (self.path.partition('?')[0] in ('/', '/demo/')):
+            from pathlib import Path
+            assets = Path(__file__).resolve().parent
+            additions = b'<style>'+ (assets/'experience.css').read_bytes()+b'</style><script>'+ (assets/'experience.js').read_bytes()+b'</script>'
+            body = body.replace(b'</body>', additions+b'</body>') if b'</body>' in body else body+additions
         self.send_response(status)
         self.send_header('Content-Type', mime)
         self.send_header('Cache-Control', 'private, no-store')
