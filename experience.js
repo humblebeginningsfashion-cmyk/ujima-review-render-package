@@ -31,6 +31,9 @@
     return;
   }
   const main = document.querySelector('main');
+  const notes = main && Array.from(main.children).find(el=>el.querySelector('h2')?.textContent==='My session notes');
+  const firstSection = main?.querySelector('section');
+  if(notes && firstSection && notes!==firstSection)firstSection.before(notes);
   if (!main || !Array.from(main.querySelectorAll('h2')).some(h=>h.textContent==='Team access')) return;
   const groups = {
     'Visits and clinical notes':['Appointment calendar'],
