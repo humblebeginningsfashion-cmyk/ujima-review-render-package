@@ -20,18 +20,16 @@ TZ=ZoneInfo('America/New_York')
 def slots():
     now=datetime.now(TZ)
     return [d.strftime('%Y-%m-%dT%H:%M') for i in range(1,15) for hour in (10,14,16) for d in [(now+timedelta(days=i)).replace(hour=hour,minute=0)] if d.weekday()<5]
-def booking_db():
-    c=sqlite3.connect('/tmp/ujima-fictional-reservations.sqlite',timeout=5)
-    c.execute('create table if not exists slots(slot text primary key, ref text unique)')
-    return c
-
+from family_bookings import booking_db, identity, family_cookie, owner_key
 import io, sys, tempfile, zipfile
 lab_folder=tempfile.TemporaryDirectory()
 lab_bytes=subprocess.check_output(['openssl','enc','-d','-aes-256-cbc','-pbkdf2','-iter','200000','-in','lab.enc','-pass','env:PREVIEW_PASSWORD'])
 with zipfile.ZipFile(io.BytesIO(lab_bytes)) as bundle:bundle.extractall(lab_folder.name)
 sys.path.insert(0,lab_folder.name)
 from workspace_nav import workspace_nav
-from reviewer import Review
+from reviewer import Review, lock, calls
+import care_workflows as care
+import time
 class Preview(Review):
     def reply(self, status, body=b'', mime='text/plain', headers=None):
         if self.path.partition("?")[0]=="/" and mime.startswith("text/html") and status==200:
@@ -69,10 +67,26 @@ class Preview(Review):
             return self.reply(200,json.dumps([v for v in slots() if v not in used]).encode(),'application/json')
         if self.path == '/guide/status':
             return self.reply(200,json.dumps({'enabled':bool(os.getenv('OPENAI_API_KEY'))}).encode(),'application/json')
-        self.reply(200,CONTENT,'text/html; charset=utf-8')
+        self.reply(200,CONTENT,'text/html; charset=utf-8',{} if identity(self.headers) else {'Set-Cookie':family_cookie(secrets.token_hex(32))})
 
     def do_POST(self):
         if self.path.partition("?")[0]=="/demo" or self.path.startswith("/demo/"):return self.review("POST")
+        if self.path=='/family/transcribe':
+            origin=self.headers.get('Origin')
+            if origin and origin!='https://'+self.headers.get('Host',''):return self.reply(403)
+            try:size=int(self.headers.get('Content-Length','0'))
+            except ValueError:return self.reply(400)
+            mime=self.headers.get_content_type()
+            if mime not in ('audio/webm','audio/mp4','audio/wav','video/webm'):return self.reply(415)
+            if not 0<size<=2000000:return self.reply(413)
+            with lock:
+                now=time.monotonic()
+                calls[:]=[v for v in calls if now-v<3600]
+                if len(calls)>=24:return self.reply(429)
+                calls.append(now)
+            try:text=care.transcript(self.rfile.read(size),mime)
+            except (OSError,KeyError,ValueError):return self.reply(503)
+            return self.reply(200,json.dumps({'text':text}).encode(),'application/json')
         if self.path not in ['/guide','/calendar/book']:
             return self.reply(404)
         if self.headers.get_content_type() != 'application/json':
@@ -90,9 +104,12 @@ class Preview(Review):
                 if slot not in slots() or set(input_data)!={'slot'}:return self.reply(400)
                 ref='DEMO-'+secrets.token_hex(4).upper()
                 try:
-                    with booking_db() as c:c.execute('insert into slots values(?,?)',(slot,ref))
+                    token=identity(self.headers) or secrets.token_hex(32)
+                    with booking_db() as c:
+                        c.execute('insert into slots values(?,?)',(slot,ref))
+                        c.execute('insert into booking_owners(ref,owner) values(?,?)',(ref,owner_key(token)))
                 except sqlite3.IntegrityError:return self.reply(409)
-                return self.reply(201,json.dumps({'ref':ref,'slot':slot}).encode(),'application/json')
+                return self.reply(201,json.dumps({'ref':ref,'slot':slot}).encode(),'application/json',{'Set-Cookie':family_cookie(token)})
             question=input_data['q']
             if not isinstance(question,str) or not 1<=len(question.strip())<=500:
                 return self.reply(400)
